@@ -1311,16 +1311,9 @@ window.descargarPdfDeudor=function(dIdx){
   })();
 
   // Estados de cada pedido
-  const ordenPago=[...orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
-  let restante=pagadoParcial;
   const estadosMap={};
-  ordenPago.forEach(o=>{
-    if(o._pagadoTotal){estadosMap[o._key]='Pagado';return;}
-    const total=(o.items||[]).reduce((s,i)=>s+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0);
-    if(restante>=total){restante-=total;estadosMap[o._key]='Pagado';}
-    else if(restante>0){restante=0;estadosMap[o._key]='Parcial';}
-    else{estadosMap[o._key]='Pendiente';}
-  });
+  const _lblE={pagado:'Pagado',parcial:'Parcial',pendiente:'Pendiente'};
+  orders.forEach(o=>{estadosMap[o._key]=_lblE[estadoOrderDeudor(o).estado];});
 
   const doc=new jsPDF({unit:'mm',format:'a4'});
   const W=210,margin=14;
@@ -1479,11 +1472,7 @@ window.descargarDeudoresExcel=function(){
   const resumen=Object.values(grupos).sort((a,b)=>a.nombre.localeCompare(b.nombre,'es')).map(g=>{
     const nom=g.nombre.toLowerCase().trim();
     // Usar saldo de la pantalla si está disponible
-    const saldo=saldoMap[nom]!=null?saldoMap[nom]:(()=>{
-      const totalBruto=g.orders.reduce((s,o)=>s+Math.max(0,(o.items||[]).reduce((si,i)=>si+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0)),0);
-      const pagadoParcial=(()=>{let suma=0;const seen=new Set();g.orders.forEach(o=>{const hp=o._historialPagos;if(!hp)return;(Array.isArray(hp)?hp:Object.values(hp)).forEach(p=>{const k=String(p.ts||Math.random());if(seen.has(k))return;seen.add(k);suma+=Number(p.monto||0);});});return suma;})();
-      return Math.max(0,totalBruto-pagadoParcial);
-    })();
+    const saldo=saldoDeudorGrupo(g.orders);
     const totalBruto=g.orders.reduce((s,o)=>s+Math.max(0,(o.items||[]).reduce((si,i)=>si+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0)),0);
     const pagadoParcial=(()=>{let suma=0;const seen=new Set();g.orders.forEach(o=>{const hp=o._historialPagos;if(!hp)return;(Array.isArray(hp)?hp:Object.values(hp)).forEach(p=>{const k=String(p.ts||Math.random());if(seen.has(k))return;seen.add(k);suma+=Number(p.monto||0);});});return suma;})();
     return{nombre:g.nombre,totalDeuda:totalBruto,pagado:pagadoParcial,saldo,orders:g.orders};
@@ -1497,16 +1486,9 @@ window.descargarDeudoresExcel=function(){
     rows.push('',`"${r.nombre}",${r.saldo}`,'Fecha,Mesa,Items,Total,Estado');
     const nom=r.nombre.toLowerCase().trim();
     // Calcular estados usando la misma lógica que la pantalla - sobre TODOS los orders del grupo
-    const ordenPago=[...r.orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
-    let restante=r.pagado;
     const estadosMap={};
-    ordenPago.forEach(o=>{
-      if(o._pagadoTotal){estadosMap[o._key]='Pagado';return;}
-      const total=(o.items||[]).reduce((s,i)=>s+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0);
-      if(restante>=total){restante-=total;estadosMap[o._key]='Pagado';}
-      else if(restante>0){restante=0;estadosMap[o._key]='Parcial';}
-      else{estadosMap[o._key]='Pendiente';}
-    });
+    const _lblE={pagado:'Pagado',parcial:'Parcial',pendiente:'Pendiente'};
+    r.orders.forEach(o=>{estadosMap[o._key]=_lblE[estadoOrderDeudor(o).estado];});
     r.orders.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).forEach(o=>{
       const fecha=o.createdAt?new Date(o.createdAt).toLocaleDateString('es-AR'):(o.time||'—');
       const oTable=DB.tables?.[o.tableId];
@@ -5829,12 +5811,7 @@ function renderDeudoresTab(){
       return suma;
     })();
 
-    const totalOriginal=g.orders.reduce((s,o)=>{
-      if(o._pagadoTotal&&Number(o.saldoPendiente||0)===0)return s;
-      const bruto=(o.items||[]).reduce((si,i)=>si+(i.finalPrice||i.price)*i.qty,0);
-      return s+Math.max(0,bruto-(o.descuento||0));
-    },0);
-    const saldoMostrar=Math.max(0,totalOriginal-pagadoParcial);
+    const saldoMostrar=saldoDeudorGrupo(g.orders);
     window._deudorSaldos[_dIdx]=saldoMostrar;
     if(!window._deudorSaldoByNombre)window._deudorSaldoByNombre={};
     window._deudorSaldoByNombre[g.nombre.toLowerCase().trim()]=saldoMostrar;
@@ -5844,17 +5821,10 @@ function renderDeudoresTab(){
     const isExpanded=C._deudorExpanded?.[g.nombre]===true;
 
     // Calcular estado de cada pedido usando _pagadoTotal y distribución de pagos
-    const ordersConEstado=(()=>{
-      const ordenPago=[...g.orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
-      let restante=pagadoParcial;
-      return ordenPago.map(o=>{
-        if(o._pagadoTotal)return{...o,_estadoPago:'pagado',_cubierto:(o.items||[]).reduce((s,i)=>s+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0),_resta:0};
-        const total=(o.items||[]).reduce((s,i)=>s+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0);
-        if(restante>=total){restante-=total;return{...o,_estadoPago:'pagado',_cubierto:total,_resta:0};}
-        else if(restante>0){const cubierto=restante;restante=0;return{...o,_estadoPago:'parcial',_cubierto:cubierto,_resta:total-cubierto};}
-        else{return{...o,_estadoPago:'pendiente',_cubierto:0,_resta:total};}
-      });
-    })();
+    const ordersConEstado=[...g.orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)).map(o=>{
+      const e=estadoOrderDeudor(o);
+      return{...o,_estadoPago:e.estado,_cubierto:e.cubierto,_resta:e.resta};
+    });
 
     const tachados=ordersConEstado.filter(o=>o._estadoPago==='pagado');
     // Guardar TODOS los estados (incluyendo tachados) para el CSV
@@ -6447,17 +6417,8 @@ window.imprimirDeuda=async(dIdx)=>{
     });
     return suma;
   })();
-  const ordenPago=[...orders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
-  let restante=pagadoParcial;
   const estadosMap={};
-  ordenPago.forEach(o=>{
-    if(o._pagadoTotal){estadosMap[o._key||keys[orders.indexOf(o)]]='pagado';return;}
-    const total=(o.items||[]).reduce((s,i)=>s+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0);
-    const k=o._key||keys[orders.indexOf(o)];
-    if(restante>=total){restante-=total;estadosMap[k]='pagado';}
-    else if(restante>0){restante=0;estadosMap[k]='parcial';}
-    else{estadosMap[k]='pendiente';}
-  });
+  orders.forEach(o=>{estadosMap[o._key||keys[orders.indexOf(o)]]=estadoOrderDeudor(o).estado;});
 
   // Solo imprimir orders NO pagados
   const ordersPendientes=orders.filter(o=>{
@@ -6526,6 +6487,27 @@ window.marcarDeudor=async key=>{
   };
 };
 
+// ── Saldo de deudores ──────────────────────────────────────────────
+// Fuente de verdad: saldoPendiente de cada pedido (lo actualiza cobrarDeuda).
+// Antes se restaba TODO el historial de pagos al total de los pedidos NO pagados,
+// y los pagos que ya habían cancelado pedidos se descontaban dos veces.
+function totalOrderDeudor(o){
+  const bruto=(o.items||[]).reduce((s,i)=>s+(Number(i.finalPrice||i.price)||0)*(Number(i.qty)||0),0);
+  return Math.max(0,bruto-(Number(o.descuento)||0));
+}
+function saldoOrderDeudor(o){
+  if(!o||o._pagadoTotal)return 0;
+  if(o.saldoPendiente!=null&&!isNaN(Number(o.saldoPendiente)))return Math.max(0,Number(o.saldoPendiente));
+  return Math.max(0,totalOrderDeudor(o)-(Number(o._yaPago)||0));
+}
+function estadoOrderDeudor(o){
+  const total=totalOrderDeudor(o),saldo=saldoOrderDeudor(o);
+  if(saldo<=0)return{estado:'pagado',cubierto:total,resta:0};
+  if(saldo<total)return{estado:'parcial',cubierto:total-saldo,resta:saldo};
+  return{estado:'pendiente',cubierto:0,resta:saldo};
+}
+function saldoDeudorGrupo(orders){return (orders||[]).reduce((s,o)=>s+saldoOrderDeudor(o),0);}
+
 function calcDeudaPersona(nombre){
   if(!nombre)return 0;
   const nom=nombre.toLowerCase().trim();
@@ -6533,24 +6515,14 @@ function calcDeudaPersona(nombre){
     ...Object.values(DB.orders||{}).filter(o=>o.status==='deudor'&&((o.deudorNombre||'').toLowerCase().trim()===nom||(o.personName||'').toLowerCase().trim()===nom)),
     ...Object.values(DB.deudoresDB||{}).filter(o=>o.status==='deudor'&&!DB.orders[o._key]&&((o.deudorNombre||'').toLowerCase().trim()===nom||(o.personName||'').toLowerCase().trim()===nom))
   ];
-  const pagadoParcial=(()=>{
-    let suma=0;const seen=new Set();
-    todos.forEach(o=>{
-      const hp=o._historialPagos;if(!hp)return;
-      const pagos=Array.isArray(hp)?hp:Object.values(hp);
-      pagos.forEach(p=>{const k=String(p.ts||p.fecha||Math.random());if(seen.has(k))return;seen.add(k);suma+=Number(p.monto||0);});
-    });
-    return suma;
-  })();
-  const totalOriginal=todos.reduce((s,o)=>{
-    const bruto=(o.items||[]).reduce((si,i)=>si+(i.finalPrice||i.price)*i.qty,0);
-    return s+Math.max(0,bruto-(o.descuento||0));
-  },0);
-  return Math.max(0,totalOriginal-pagadoParcial);
+  return saldoDeudorGrupo(todos);
 }
 
 window.cobrarDeuda=async(keys,saldoMostrado)=>{
   if(!getCajaAbierta()){alert('La caja está cerrada. Abrí la caja antes de cobrar.');return;}
+  // Recalcular siempre desde los pedidos (no confiar en el número de pantalla)
+  saldoMostrado=saldoDeudorGrupo(keys.map(k=>DB.orders[k]||DB.deudoresDB?.[k]).filter(Boolean));
+  if(saldoMostrado<=0){alert('Este deudor no tiene saldo pendiente.');return;}
   let nombreDeudor='';let tableLabel='';
   for(const k of keys){const o=DB.orders[k];if(!o)continue;if(!nombreDeudor)nombreDeudor=`${o.deudorNombre||''} ${o.deudorApellido||''}`.trim();if(!tableLabel){const t=DB.tables[o.tableId];tableLabel=t?t.label:(o.tableId||'');}break;}
 
@@ -6664,8 +6636,11 @@ window.cobrarDeuda=async(keys,saldoMostrado)=>{
       }
       overlay.remove();
       const pmL={efectivo:'Efectivo',debito:'Débito',credito:'Crédito',transferencia:'Transferencia',mercadopago:'Mercado Pago'};
-      const nuevoSaldo=Math.max(0,saldoMostrado-monto);
-      const exceso=Math.max(0,monto-saldoMostrado);
+      // El descuento también cancela deuda (antes quedaba colgado como saldo)
+      const descMonto=descPct>0?saldoMostrado-Math.round(saldoMostrado*(1-descPct/100)):0;
+      const aplicado=monto+descMonto;
+      const nuevoSaldo=Math.max(0,saldoMostrado-aplicado);
+      const exceso=Math.max(0,aplicado-saldoMostrado);
       const esSaldado=nuevoSaldo===0;
       const pmPrincipal=payments.length===1?payments[0].pm:'mixto';
       const nuevoPagoDeuda={monto,pm:pmPrincipal,fecha:new Date().toISOString().slice(0,10),ts:Date.now()};
@@ -6675,14 +6650,13 @@ window.cobrarDeuda=async(keys,saldoMostrado)=>{
 
       // Distribuir pago del más viejo al más nuevo
       const ordenPago=[...allOrders].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
-      let restante=monto;
+      let restante=Math.min(aplicado,saldoMostrado);
       let primerOrder=true;
 
       for(const o of ordenPago){
         const k=o._key;
         if(o._pagadoTotal)continue; // ya estaba pagado
-        const totalOrder=(o.items||[]).reduce((s,i)=>s+(i.finalPrice||i.price)*i.qty,0)-(o.descuento||0);
-        const saldoK=Math.max(0,totalOrder-(o._yaPago||0));
+        const saldoK=saldoOrderDeudor(o);
         if(saldoK<=0){
           // Marcar como pagado total si no lo estaba
           const upd={_pagadoTotal:true,saldoPendiente:0};
@@ -6709,7 +6683,8 @@ window.cobrarDeuda=async(keys,saldoMostrado)=>{
       // Si saldó todo → marcar todos como cobrado
       if(esSaldado){
         for(const k of keys){
-          await update(ref(db,`orders/${k}`),{status:'cobrado',paymentMethod:pmPrincipal,fromDeuda:true,cobradoAt:Date.now(),saldoPendiente:0,_pagadoTotal:true}).catch(()=>{});
+          // Solo si el pedido existe en /orders (si no, se creaba un registro vacío)
+          if(DB.orders[k])await update(ref(db,`orders/${k}`),{status:'cobrado',paymentMethod:pmPrincipal,fromDeuda:true,cobradoAt:Date.now(),saldoPendiente:0,_pagadoTotal:true}).catch(()=>{});
           if(DB.deudoresDB?.[k])await update(ref(db,`deudores/${k}`),{status:'cobrado',paymentMethod:pmPrincipal,cobradoAt:Date.now(),saldoPendiente:0,_pagadoTotal:true});
         }
       }
