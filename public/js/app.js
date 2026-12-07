@@ -607,6 +607,7 @@ function renderAdmin(){
     h+=`<button onclick="adminTab('dishes')" style="padding:6px 14px;border-radius:0;border:none;border-bottom:2px solid ${menuSub==='dishes'?'var(--brand)':'transparent'};cursor:pointer;font-family:inherit;font-size:13px;font-weight:${menuSub==='dishes'?'600':'400'};background:transparent;color:${menuSub==='dishes'?'var(--brand)':'var(--muted)'};margin-bottom:-1px">🍽 Platos</button>`;
     h+=`<button onclick="adminTab('cafeteria')" style="padding:6px 14px;border-radius:0;border:none;border-bottom:2px solid ${menuSub==='cafeteria'?'var(--brand)':'transparent'};cursor:pointer;font-family:inherit;font-size:13px;font-weight:${menuSub==='cafeteria'?'600':'400'};background:transparent;color:${menuSub==='cafeteria'?'var(--brand)':'var(--muted)'};margin-bottom:-1px">☕ Cafetería</button>`;
     h+=`<button onclick="adminTab('kiosko')" style="padding:6px 14px;border-radius:0;border:none;border-bottom:2px solid ${menuSub==='kiosko'?'var(--brand)':'transparent'};cursor:pointer;font-family:inherit;font-size:13px;font-weight:${menuSub==='kiosko'?'600':'400'};background:transparent;color:${menuSub==='kiosko'?'var(--brand)':'var(--muted)'};margin-bottom:-1px">🏪 Kiosko</button>`;
+    h+=`<button onclick="downloadCartaExcel()" title="Descargar los platos y la cafetería en Excel" style="margin-left:auto;padding:6px 12px;border-radius:8px;border:0.5px solid #059669;background:#ecfdf5;color:#065f46;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;margin-bottom:4px">📥 Descargar carta (Excel)</button>`;
     h+=`</div>`;
   } else {
     h+=`<div style="margin-bottom:1.25rem"></div>`;
@@ -666,6 +667,81 @@ window.adminMainTab=t=>{
   render();
 };
 window.adminTab=t=>{C.adminTab=t;render();};
+
+// ── CARTA EN EXCEL ────────────────────────────────
+// Genera un .xlsx con los platos y la cafetería (precios finales, variantes, promos) para pasárselo
+// a quien diseña la carta. No incluye datos internos (stock, recetas, costos).
+// <carta-pure>
+const CARTA_COLS=['Categoría','Nombre','Descripción','Precio','Variantes','Ingredientes','Promo','Precio promo','Visible en la app','Disponible hoy'];
+function cartaBuildSheets(dishes,dishCats,cafItems,cafCats){
+  const fmt=n=>'$'+String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+  const build=(itemsObj,cats)=>{
+    const order={}; cats.forEach((c,i)=>{order[c._key]=i;});
+    const catOf=k=>cats.find(c=>c._key===k);
+    const list=Object.entries(itemsObj||{}).map(([k,d])=>({...d,_key:k})).filter(d=>d&&d.name);
+    list.sort((a,b)=>{
+      const oa=order[a.cat]!=null?order[a.cat]:9999, ob=order[b.cat]!=null?order[b.cat]:9999;
+      return oa-ob||String(a.name).localeCompare(String(b.name),'es');
+    });
+    return list.map(d=>{
+      const cat=catOf(d.cat); const base=Number(d.price)||0; const isPromoCat=!!(cat&&cat.isPromo);
+      // Variantes: nombre y, si cambia el precio, el precio final de esa variante
+      const variantes=(d.types||[]).map(t=>typeof t==='string'?{name:t}:t).filter(t=>t&&t.name).map(t=>{
+        const p=typeFinalPrice(d,t.name,base);
+        return p!==base?`${t.name} (${fmt(p)})`:t.name;
+      }).join(' · ');
+      // Promo
+      let promo='', precioPromo='';
+      if(isPromoCat||d.is2x1||d.promoDiscount>0||d.isMitadMitad||d.isPromoSlots){
+        if(d.is2x1) promo='2x1';
+        else if(d.promoDiscount>0){promo=d.promoDiscount+'% OFF'; precioPromo=Math.round(base*(1-d.promoDiscount/100));}
+        else if(d.isMitadMitad){const mc=catOf(d.mitadMitadCat); promo='Mitad y mitad'+(mc?' ('+mc.label+')':'');}
+        else if(d.isPromoSlots&&(d.promoSlots||[]).length){
+          promo='Combo: '+d.promoSlots.map(s=>{const sc=catOf(s.cat);return (s.qty||1)+'× '+(sc?sc.label:'ítem');}).join(' + ');
+        }
+        else if(isPromoCat) promo='Promo del día';
+      }
+      return [
+        cat?cat.label:'Sin categoría',
+        String(d.name).trim(),
+        String(d.desc||'').trim(),
+        base,
+        variantes,
+        (d.ingredients||[]).join(', '),
+        promo,
+        precioPromo,
+        d.oculto?'No':'Sí',
+        d.unavailable?'Sin stock':'Sí'
+      ];
+    });
+  };
+  return {platos:build(dishes,dishCats),cafeteria:build(cafItems,cafCats)};
+}
+// </carta-pure>
+
+window.downloadCartaExcel=()=>{
+  if(typeof XLSX==='undefined'){alert('No se pudo cargar la librería de Excel. Revisá la conexión y recargá la página.');return;}
+  const {platos,cafeteria}=cartaBuildSheets(DB.dishes,getCats(),DB.cafeteriaItems,getCafCats());
+  if(!platos.length&&!cafeteria.length){alert('Todavía no hay platos ni ítems de cafetería cargados.');return;}
+  const wb=XLSX.utils.book_new();
+  const addSheet=(name,rows)=>{
+    const ws=XLSX.utils.aoa_to_sheet([CARTA_COLS,...rows]);
+    ws['!cols']=[{wch:20},{wch:34},{wch:56},{wch:12},{wch:34},{wch:40},{wch:30},{wch:13},{wch:16},{wch:14}];
+    // Precios como número con formato $ (así se pueden ordenar y sumar en Excel)
+    for(let r=1;r<=rows.length;r++){
+      for(const c of [3,7]){
+        const cell=ws[XLSX.utils.encode_cell({r,c})];
+        if(cell&&cell.t==='n')cell.z='"$"#,##0';
+      }
+    }
+    ws['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:rows.length,c:CARTA_COLS.length-1}})};
+    XLSX.utils.book_append_sheet(wb,ws,name);
+  };
+  addSheet('Platos',platos);
+  addSheet('Cafetería',cafeteria);
+  const hoy=new Date().toISOString().slice(0,10);
+  XLSX.writeFile(wb,`Carta_TTR_Bar_Club_${hoy}.xlsx`);
+};
 
 // ── ADMIN: GESTIÓN DE MOZAS ───────────────────────
 function renderWaitersAdminTab(){
@@ -2687,9 +2763,8 @@ async function openSplitBill(keys,tableId){
   const _h0=(holder?holder.o:orders[0].o)._historialPagos;
   const histAcc=Array.isArray(_h0)?[..._h0]:Object.values(_h0||{});
 
-  const S={personas:[],active:0,nextId:1,ticketSent:{}};
-  const newPersona=()=>({id:S.nextId,nombre:'Persona '+(S.nextId++),asig:{},pm:null,disc:false,pct:C._splitPct||10,paid:false,grossPaid:0,netoPaid:0,busy:false});
-  S.personas.push(newPersona());
+  const S={mode:null,ready:false,n:2,names:[],personas:[],active:0,nextId:1,ticketSent:{}};
+  const newPersona=name=>{const id=S.nextId++;return{id,nombre:(name||'').trim().slice(0,30)||('Persona '+id),asig:{},pm:null,disc:false,pct:C._splitPct||10,paid:false,grossPaid:0,netoPaid:0,busy:false};};
 
   const ov=document.createElement('div');
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:flex-end;justify-content:center;padding:0';
@@ -2721,67 +2796,146 @@ async function openSplitBill(keys,tableId){
     const scroll=box.scrollTop;
     const p=act();
     const sinAsignar=remMoney();
+    const paidSession=S.personas.filter(x=>x.paid).reduce((s,x)=>s+x.grossPaid,0);
+    const falta=Math.max(0,G-priorGross-paidSession);          // lo que todavía no se cobró (valor de lista)
+    const cobrado=priorGross+paidSession;
+    const nadiePago=!S.personas.some(x=>x.paid);
+    const cuentaCerrada=falta<=0&&S.personas.some(x=>x.paid);
+
+    // ── encabezado (siempre visible): cuenta, cobrado y lo que falta
     let h=`<div style="position:sticky;top:0;background:var(--card);z-index:2;padding:14px 16px 10px;border-bottom:0.5px solid var(--border)">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
         <div><div style="font-size:16px;font-weight:700">✂️ Dividir cuenta</div>
         <div style="font-size:12px;color:var(--muted)">${_esc(tLabel)}${groupName?' · '+_esc(groupName):''}</div></div>
         <button id="sp-close" style="border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--muted);padding:0 4px">✕</button>
       </div>
-      <div style="display:flex;gap:14px;margin-top:8px;font-size:12px;flex-wrap:wrap">
-        <span>Cuenta: <strong>${money(G)}</strong></span>
-        ${priorGross>0?`<span style="color:#059669">Ya cobrado: <strong>${money(priorGross)}</strong></span>`:''}
-        <span style="color:${sinAsignar>0?'#d97706':'#059669'}">Sin asignar: <strong>${money(sinAsignar)}</strong></span>
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <div style="flex:1;background:var(--bg);border-radius:8px;padding:6px 8px"><div style="font-size:10px;color:var(--muted)">CUENTA</div><div style="font-size:14px;font-weight:700">${money(G)}</div></div>
+        <div style="flex:1;background:#ecfdf5;border-radius:8px;padding:6px 8px"><div style="font-size:10px;color:#047857">COBRADO</div><div style="font-size:14px;font-weight:700;color:#047857">${money(cobrado)}</div></div>
+        <div style="flex:1;background:${falta>0?'#fff7ed':'#ecfdf5'};border-radius:8px;padding:6px 8px"><div style="font-size:10px;color:${falta>0?'#c2410c':'#047857'}">FALTA</div><div style="font-size:14px;font-weight:700;color:${falta>0?'#c2410c':'#047857'}">${money(falta)}</div></div>
       </div>
       ${hadGroupDisc?`<div style="margin-top:6px;font-size:11px;color:#92400e;background:#fef3c7;border-radius:6px;padding:4px 8px">El descuento general del grupo no se aplica al dividir: se elige por persona.</div>`:''}
     </div><div style="padding:12px 16px 16px">`;
 
-    // Cobros previos
     if(prevCobros.length){
-      h+=`<div style="margin-bottom:10px;font-size:12px;color:var(--muted)">Ya pagaron: ${prevCobros.map(c=>`<span style="display:inline-block;background:#d1fae5;color:#065f46;border-radius:6px;padding:1px 7px;margin:2px 2px 0 0">${_esc(c.nombre)} ${money(c.neto)}</span>`).join('')}</div>`;
+      h+=`<div style="margin-bottom:10px;font-size:12px;color:var(--muted)">Ya pagaron antes: ${prevCobros.map(c=>`<span style="display:inline-block;background:#d1fae5;color:#065f46;border-radius:6px;padding:1px 7px;margin:2px 2px 0 0">${_esc(c.nombre)} ${money(c.neto)}</span>`).join('')}</div>`;
     }
 
-    // Atajos
-    h+=`<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:8px 10px;background:var(--bg);border-radius:10px">
-      <span style="font-size:12px;font-weight:600">Partes iguales entre</span>
-      <input id="sp-n" type="number" min="2" max="20" value="${Math.max(2,S.personas.filter(x=>!x.paid).length)}" style="width:52px;padding:5px;border:0.5px solid var(--border);border-radius:6px;font-size:14px;text-align:center;font-family:inherit">
-      <button id="sp-equal" style="padding:6px 10px;border-radius:8px;border:none;background:var(--brand);color:#fff;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">Aplicar</button>
-    </div>`;
-
-    // Personas
-    h+=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">`;
-    S.personas.forEach((x,i)=>{
-      const sel=i===S.active;
-      h+=`<button data-pi="${i}" style="padding:7px 11px;border-radius:20px;border:1.5px solid ${sel?'var(--accent)':'var(--border)'};background:${x.paid?'#d1fae5':sel?'#fff5f7':'var(--card)'};color:${x.paid?'#065f46':sel?'var(--accent)':'var(--text)'};font-size:13px;font-weight:${sel?700:500};cursor:pointer;font-family:inherit">${x.paid?'✓ ':''}${_esc(x.nombre)} <span style="font-size:11px;opacity:.8">${money(x.paid?x.netoPaid:grossFor(x))}</span></button>`;
-    });
-    h+=`<button id="sp-add" style="padding:7px 11px;border-radius:20px;border:1.5px dashed var(--border);background:transparent;font-size:13px;cursor:pointer;font-family:inherit;color:var(--muted)">+ Persona</button>`;
-    h+=`<button id="sp-rest" ${sinAsignar>0?'':'disabled'} style="padding:7px 11px;border-radius:20px;border:1.5px dashed #d97706;background:transparent;font-size:13px;cursor:pointer;font-family:inherit;color:#92400e;${sinAsignar>0?'':'opacity:.4'}">+ Persona con el resto</button>`;
-    h+=`</div>`;
-
-    // Ítems
-    h+=`<div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Ítems${p&&!p.paid?` — tocá para sumar a <span style="color:var(--accent)">${_esc(p.nombre)}</span>`:''}</div>`;
-    items.forEach((it,ii)=>{
-      const r=rem(it.k); const quien=S.personas.filter(x=>(x.asig[it.k]||0)>0);
-      const done=r<=0;
-      h+=`<div style="padding:8px 10px;border:0.5px solid var(--border);border-radius:10px;margin-bottom:6px;background:${done?'#f9fafb':'var(--card)'}">
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px">
-          <span style="font-weight:600">${_fracTxt(it.qty)}× ${_esc(it.name)}${it.type?` <span style="font-size:11px;background:#dbeafe;color:#1e40af;padding:1px 5px;border-radius:4px">${_esc(it.type)}</span>`:''}</span>
-          <span style="color:var(--muted);white-space:nowrap">${money(it.unit)} c/u</span>
-        </div>
-        <div style="font-size:11px;color:${done?'#059669':'#d97706'};margin:2px 0 6px">${done?'✓ todo asignado':'quedan '+_fracTxt(r)}</div>`;
-      if(p&&!p.paid&&!done){
-        h+=`<div style="display:flex;gap:5px;flex-wrap:wrap">`;
-        [['1',1],['½',0.5],['⅓',1/3],['¼',0.25]].forEach(([l,u])=>{
-          h+=`<button data-add="${ii}|${u}" style="padding:6px 12px;border-radius:8px;border:0.5px solid var(--border);background:var(--bg);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">+${l}</button>`;
-        });
-        h+=`<button data-add="${ii}|rest" style="padding:6px 12px;border-radius:8px;border:0.5px solid #d97706;background:#fef3c7;color:#92400e;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">+ resto</button></div>`;
-      }
-      if(quien.length){
-        h+=`<div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${quien.map(x=>`<span style="font-size:11px;background:${x.paid?'#d1fae5':'#ede9fe'};color:${x.paid?'#065f46':'#5b21b6'};border-radius:6px;padding:2px 7px">${_esc(x.nombre)} ${_fracTxt(x.asig[it.k])}${x.paid?'':` <a data-rm="${S.personas.indexOf(x)}|${ii}" style="cursor:pointer;font-weight:700"> ✕</a>`}</span>`).join('')}</div>`;
-      }
+    // ═════════ PASO 1: elegir cómo dividir ═════════
+    if(!S.mode){
+      const ejemplo=n=>money(_r10(sinAsignar/n));
+      h+=`<div style="font-size:15px;font-weight:700;margin:4px 0 10px">¿Cómo dividimos la cuenta?</div>
+        <button id="sp-mode-equal" style="display:block;width:100%;text-align:left;padding:14px;border-radius:12px;border:1.5px solid var(--border);background:var(--card);cursor:pointer;font-family:inherit;margin-bottom:10px">
+          <div style="font-size:16px;font-weight:700">➗ En partes iguales</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:3px">Todos pagan lo mismo. Por ejemplo, entre 4 son ${ejemplo(4)} cada uno.</div>
+        </button>
+        <button id="sp-mode-items" style="display:block;width:100%;text-align:left;padding:14px;border-radius:12px;border:1.5px solid var(--border);background:var(--card);cursor:pointer;font-family:inherit">
+          <div style="font-size:16px;font-weight:700">🍕 Por ítem</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:3px">Cada uno paga lo que consumió: ¼ de pizza, ½ botella, etc.</div>
+        </button>`;
       h+=`</div>`;
-    });
+      box.innerHTML=h; box.scrollTop=scroll;
+      box.querySelector('#sp-close').onclick=close;
+      box.querySelector('#sp-mode-equal').onclick=()=>{S.mode='iguales';S.ready=false;view();};
+      box.querySelector('#sp-mode-items').onclick=()=>{S.mode='items';S.ready=true;S.personas=[];S.active=0;view();};
+      return;
+    }
 
-    // Panel de cobro de la persona activa
+    const volver=nadiePago?`<button id="sp-back" style="border:none;background:none;color:var(--accent);font-size:13px;font-weight:600;cursor:pointer;padding:0 0 8px;font-family:inherit">← Cambiar forma de dividir</button>`:'';
+
+    // ═════════ PARTES IGUALES · configurar cuántos y quiénes ═════════
+    if(S.mode==='iguales'&&!S.ready){
+      const n=S.n; const cada=_r10(sinAsignar/n);
+      h+=volver+`<div style="font-size:15px;font-weight:700;margin-bottom:8px">➗ Partes iguales</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px">¿Entre cuántas personas?</div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+          <button id="sp-n-minus" style="width:44px;height:44px;border-radius:50%;border:1.5px solid var(--border);background:var(--card);font-size:22px;cursor:pointer;font-family:inherit">−</button>
+          <div style="font-size:28px;font-weight:800;min-width:44px;text-align:center">${n}</div>
+          <button id="sp-n-plus" style="width:44px;height:44px;border-radius:50%;border:1.5px solid var(--border);background:var(--card);font-size:22px;cursor:pointer;font-family:inherit">+</button>
+          <div style="margin-left:auto;text-align:right"><div style="font-size:10px;color:var(--muted)">CADA UNO</div><div style="font-size:20px;font-weight:800;color:var(--brand)">${money(cada)}</div></div>
+        </div>
+        <div style="display:flex;gap:6px;margin-bottom:12px">${[2,3,4,5,6,8].map(k=>`<button data-nq="${k}" style="flex:1;padding:6px 0;border-radius:8px;border:1px solid ${n===k?'var(--accent)':'var(--border)'};background:${n===k?'#fff5f7':'var(--card)'};font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">${k}</button>`).join('')}</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Nombres (opcional, podés dejarlos vacíos):</div>
+        ${Array.from({length:n},(_,i)=>`<input data-nm="${i}" value="${_esc(S.names[i]||'')}" placeholder="Persona ${i+1}" maxlength="30" style="display:block;width:100%;margin-bottom:6px;padding:10px 12px;border:0.5px solid var(--border);border-radius:8px;font-size:15px;font-family:inherit;box-sizing:border-box">`).join('')}
+        <button id="sp-go" style="width:100%;margin-top:6px;padding:13px;border-radius:10px;border:none;background:var(--brand);color:#fff;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit">Continuar →</button>
+        <div style="font-size:11px;color:var(--muted);margin-top:8px">Los montos se redondean a $10; quien paga último completa la diferencia para que la cuenta cierre exacta.</div>
+      </div>`;
+      box.innerHTML=h; box.scrollTop=scroll;
+      box.querySelector('#sp-close').onclick=close;
+      box.querySelector('#sp-back').onclick=()=>{S.mode=null;view();};
+      box.querySelector('#sp-n-minus').onclick=()=>{S.n=Math.max(2,S.n-1);view();};
+      box.querySelector('#sp-n-plus').onclick=()=>{S.n=Math.min(20,S.n+1);view();};
+      box.querySelectorAll('[data-nq]').forEach(b=>b.onclick=()=>{S.n=Number(b.dataset.nq);view();});
+      box.querySelectorAll('[data-nm]').forEach(i=>i.addEventListener('input',e=>{S.names[Number(i.dataset.nm)]=e.target.value;}));
+      box.querySelector('#sp-go').onclick=()=>{
+        // todo lo que no está cobrado se reparte en N partes iguales
+        const avail={};
+        items.forEach(it=>{const u=it.qty-(prior[it.k]||0)-S.personas.reduce((s,x)=>s+(x.asig[it.k]||0),0);avail[it.k]=u<_EPS?0:u;});
+        S.personas=[];
+        for(let i=0;i<S.n;i++){const np=newPersona(S.names[i]);items.forEach(it=>{if(avail[it.k]>0)np.asig[it.k]=avail[it.k]/S.n;});S.personas.push(np);}
+        S.active=0;S.ready=true;view();
+      };
+      return;
+    }
+
+    // ═════════ PARTES IGUALES · cobrar a cada uno ═════════
+    if(S.mode==='iguales'){
+      h+=volver+`<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><div style="font-size:15px;font-weight:700">➗ Entre ${S.personas.length}</div><div style="font-size:12px;color:var(--muted)">Tocá a cada persona para cobrarle</div></div>`;
+      S.personas.forEach((x,i)=>{
+        const sel=i===S.active;
+        h+=`<button data-pi="${i}" style="display:flex;align-items:center;justify-content:space-between;width:100%;padding:11px 12px;margin-bottom:6px;border-radius:10px;border:1.5px solid ${sel?'var(--accent)':'var(--border)'};background:${x.paid?'#d1fae5':sel?'#fff5f7':'var(--card)'};cursor:pointer;font-family:inherit;text-align:left">
+          <span style="font-size:15px;font-weight:${sel?700:600};color:${x.paid?'#065f46':'var(--text)'}">${x.paid?'✓ ':''}${_esc(x.nombre)}</span>
+          <span style="font-size:15px;font-weight:700;color:${x.paid?'#065f46':'var(--brand)'}">${money(x.paid?x.netoPaid:grossFor(x))}${x.paid?'':'<span style="font-size:10px;font-weight:500;color:var(--muted)"> aprox.</span>'}</span>
+        </button>`;
+      });
+    }
+
+    // ═════════ POR ÍTEM ═════════
+    if(S.mode==='items'){
+      h+=volver+`<div style="font-size:15px;font-weight:700;margin-bottom:8px">🍕 Por ítem</div>
+        <div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">1 · Personas</div>
+        <div style="display:flex;gap:6px;margin-bottom:8px">
+          <input id="sp-newname" placeholder="Nombre (ej: Pepito)" maxlength="30" style="flex:1;min-width:0;padding:10px 12px;border:1.5px solid ${S.personas.length?'var(--border)':'var(--accent)'};border-radius:8px;font-size:15px;font-family:inherit">
+          <button id="sp-add" style="padding:0 16px;border-radius:8px;border:none;background:var(--brand);color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">+ Agregar</button>
+        </div>`;
+      if(S.personas.length){
+        h+=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">`;
+        S.personas.forEach((x,i)=>{
+          const sel=i===S.active;
+          h+=`<button data-pi="${i}" style="padding:7px 11px;border-radius:20px;border:1.5px solid ${sel?'var(--accent)':'var(--border)'};background:${x.paid?'#d1fae5':sel?'#fff5f7':'var(--card)'};color:${x.paid?'#065f46':sel?'var(--accent)':'var(--text)'};font-size:13px;font-weight:${sel?700:500};cursor:pointer;font-family:inherit">${x.paid?'✓ ':''}${_esc(x.nombre)} <span style="font-size:11px;opacity:.8">${money(x.paid?x.netoPaid:grossFor(x))}</span></button>`;
+        });
+        h+=`</div>`;
+        h+=`<button id="sp-rest" ${sinAsignar>0?'':'disabled'} style="padding:6px 12px;border-radius:20px;border:1.5px dashed #d97706;background:transparent;font-size:12px;cursor:pointer;font-family:inherit;color:#92400e;margin-bottom:6px;${sinAsignar>0?'':'opacity:.4'}">+ Persona con todo lo que queda (${money(sinAsignar)})</button>`;
+      } else {
+        h+=`<div style="font-size:12px;color:var(--accent);margin-bottom:6px">Escribí un nombre y tocá "+ Agregar" para empezar.</div>`;
+      }
+      if(S.personas.length){
+        h+=`<div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:12px 0 6px">2 · Ítems${p&&!p.paid?` — sumá a <span style="color:var(--accent)">${_esc(p.nombre)}</span>`:''}</div>`;
+        items.forEach((it,ii)=>{
+          const r=rem(it.k); const quien=S.personas.filter(x=>(x.asig[it.k]||0)>0);
+          const done=r<=0;
+          h+=`<div style="padding:8px 10px;border:0.5px solid var(--border);border-radius:10px;margin-bottom:6px;background:${done?'#f9fafb':'var(--card)'}">
+            <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px">
+              <span style="font-weight:600">${_fracTxt(it.qty)}× ${_esc(it.name)}${it.type?` <span style="font-size:11px;background:#dbeafe;color:#1e40af;padding:1px 5px;border-radius:4px">${_esc(it.type)}</span>`:''}</span>
+              <span style="color:var(--muted);white-space:nowrap">${money(it.unit)} c/u</span>
+            </div>
+            <div style="font-size:11px;color:${done?'#059669':'#d97706'};margin:2px 0 6px">${done?'✓ todo asignado':'quedan '+_fracTxt(r)}</div>`;
+          if(p&&!p.paid&&!done){
+            h+=`<div style="display:flex;gap:5px;flex-wrap:wrap">`;
+            [['1',1],['½',0.5],['⅓',1/3],['¼',0.25]].forEach(([l,u])=>{
+              h+=`<button data-add="${ii}|${u}" style="padding:6px 12px;border-radius:8px;border:0.5px solid var(--border);background:var(--bg);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">+${l}</button>`;
+            });
+            h+=`<button data-add="${ii}|rest" style="padding:6px 12px;border-radius:8px;border:0.5px solid #d97706;background:#fef3c7;color:#92400e;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">+ resto</button></div>`;
+          }
+          if(quien.length){
+            h+=`<div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${quien.map(x=>`<span style="font-size:11px;background:${x.paid?'#d1fae5':'#ede9fe'};color:${x.paid?'#065f46':'#5b21b6'};border-radius:6px;padding:2px 7px">${_esc(x.nombre)} ${_fracTxt(x.asig[it.k])}${x.paid?'':` <a data-rm="${S.personas.indexOf(x)}|${ii}" style="cursor:pointer;font-weight:700"> ✕</a>`}</span>`).join('')}</div>`;
+          }
+          h+=`</div>`;
+        });
+      }
+    }
+
+    // ═════════ Panel de cobro de la persona seleccionada ═════════
     if(p){
       h+=`<div style="position:sticky;bottom:0;margin:10px -16px -16px;padding:12px 16px 16px;background:var(--card);border-top:1.5px solid var(--border)">`;
       if(p.paid){
@@ -2793,8 +2947,9 @@ async function openSplitBill(keys,tableId){
         const hasAsig=gross>0;
         const closing=_splitCoversAll(items,prior,S.personas,p)&&hasAsig;
         h+=`<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
-          <input id="sp-name" value="${_esc(p.nombre)}" maxlength="30" style="flex:1;min-width:0;padding:7px 9px;border:0.5px solid var(--border);border-radius:8px;font-size:14px;font-family:inherit">
-          ${S.personas.filter(x=>!x.paid).length>1?`<button id="sp-del" title="Quitar persona" style="padding:7px 10px;border-radius:8px;border:0.5px solid #fca5a5;background:#fef2f2;color:#b91c1c;cursor:pointer;font-family:inherit">🗑</button>`:''}
+          <span style="font-size:12px;color:var(--muted)">Cobrar a</span>
+          <input id="sp-name" value="${_esc(p.nombre)}" maxlength="30" style="flex:1;min-width:0;padding:7px 9px;border:0.5px solid var(--border);border-radius:8px;font-size:14px;font-weight:600;font-family:inherit">
+          ${S.mode==='items'?`<button id="sp-del" title="Quitar persona" style="padding:7px 10px;border-radius:8px;border:0.5px solid #fca5a5;background:#fef2f2;color:#b91c1c;cursor:pointer;font-family:inherit">🗑</button>`:''}
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${_SPLIT_PMS.map(m=>`<button data-pm="${m.v}" style="padding:7px 9px;border-radius:8px;border:1.5px solid ${p.pm===m.v?'var(--accent)':'var(--border)'};background:${p.pm===m.v?'#fff5f7':'var(--card)'};color:${p.pm===m.v?'var(--accent)':'var(--text)'};font-size:12px;font-weight:${p.pm===m.v?700:500};cursor:pointer;font-family:inherit">${m.l}</button>`).join('')}</div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:7px 10px;background:var(--bg);border-radius:8px">
@@ -2809,28 +2964,32 @@ async function openSplitBill(keys,tableId){
         <button id="sp-pay" ${(hasAsig&&p.pm&&neto>0&&!p.busy)?'':'disabled'} style="width:100%;padding:12px;border-radius:10px;border:none;background:${(hasAsig&&p.pm&&neto>0)?'#059669':'#d1d5db'};color:#fff;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit">${p.busy?'Cobrando…':!hasAsig?'Sin ítems':!p.pm?'Elegí medio de pago':'Cobrar '+money(neto)+' ✓'}</button>`;
       }
       h+=`</div>`;
+    } else if(S.mode==='items'&&!S.personas.length){
+      /* esperando la primera persona */
+    }
+    if(cuentaCerrada){
+      h+=`<div style="margin-top:12px;padding:12px;border-radius:10px;background:#ecfdf5;border:0.5px solid #a7f3d0;text-align:center"><div style="font-size:15px;font-weight:700;color:#047857">✅ Cuenta cobrada completa</div><button id="sp-done" style="margin-top:8px;padding:9px 20px;border-radius:8px;border:none;background:#059669;color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">Listo</button></div>`;
     }
     h+=`</div>`;
     box.innerHTML=h; box.scrollTop=scroll;
 
     // ── eventos ──
     box.querySelector('#sp-close').onclick=close;
+    box.querySelector('#sp-done')?.addEventListener('click',close);
+    box.querySelector('#sp-back')?.addEventListener('click',()=>{S.mode=null;S.ready=false;S.personas=[];S.active=0;view();});
     box.querySelectorAll('[data-pi]').forEach(b=>b.onclick=()=>{S.active=Number(b.dataset.pi);view();});
-    box.querySelector('#sp-add').onclick=()=>{S.personas.push(newPersona());S.active=S.personas.length-1;view();};
+    const addPersona=()=>{
+      const inp=box.querySelector('#sp-newname'); const nm=(inp?inp.value:'').trim();
+      S.personas.push(newPersona(nm)); S.active=S.personas.length-1; view();
+      box.querySelector('#sp-newname')?.focus();
+    };
+    box.querySelector('#sp-add')?.addEventListener('click',addPersona);
+    box.querySelector('#sp-newname')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addPersona();}});
     box.querySelector('#sp-rest')?.addEventListener('click',()=>{
-      const np=newPersona(); items.forEach(it=>{const r=rem(it.k);if(r>0)np.asig[it.k]=r;});
+      const inp=box.querySelector('#sp-newname'); const np=newPersona(inp?inp.value:'');
+      items.forEach(it=>{const r=rem(it.k);if(r>0)np.asig[it.k]=r;});
       S.personas.push(np);S.active=S.personas.length-1;view();
     });
-    box.querySelector('#sp-equal').onclick=()=>{
-      const n=Math.min(20,Math.max(2,Number(box.querySelector('#sp-n').value)||2));
-      S.personas=S.personas.filter(x=>x.paid); // las personas ya cobradas se conservan
-      // unidades disponibles = todo lo no cobrado
-      const avail={}; items.forEach(it=>{
-        const u=it.qty-(prior[it.k]||0)-S.personas.reduce((s,x)=>s+(x.asig[it.k]||0),0); avail[it.k]=u<_EPS?0:u;
-      });
-      for(let i=0;i<n;i++){const np=newPersona();items.forEach(it=>{if(avail[it.k]>0)np.asig[it.k]=avail[it.k]/n;});S.personas.push(np);}
-      S.active=S.personas.findIndex(x=>!x.paid); view();
-    };
     box.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{
       const [ii,u]=b.dataset.add.split('|'); const it=items[Number(ii)]; const pp=act(); if(!pp||pp.paid)return;
       addUnits(pp,it,u==='rest'?Infinity:Number(u)); view();
@@ -2905,7 +3064,7 @@ async function openSplitBill(keys,tableId){
         view();
         showNotif('bill','Cuenta cobrada',`${tLabel} · ${cobros.length} pago${cobros.length!==1?'s':''}`);
       } else {
-        S.active=Math.max(0,S.personas.findIndex(x=>!x.paid)); if(S.active<0){S.personas.push(newPersona());S.active=S.personas.length-1;}
+        { const nx=S.personas.findIndex(x=>!x.paid); S.active=nx>=0?nx:S.personas.length; }
         view();
       }
     }catch(e){
