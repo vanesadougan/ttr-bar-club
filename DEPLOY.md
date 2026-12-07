@@ -4,9 +4,15 @@
 ```
 ttr-bar-club/
 ├── public/
-│   ├── index.html       ← toda la app
-│   └── manifest.json    ← PWA
-├── vercel.json          ← routing para Vercel
+│   ├── index.html       ← solo la estructura HTML
+│   ├── css/styles.css   ← estilos
+│   ├── js/app.js        ← lógica de la app (módulo ES, Firebase)
+│   ├── img/logo.jpg     ← logo
+│   ├── manifest.json    ← PWA
+│   ├── sw.js            ← service worker (PWA)
+│   ├── offline.html     ← pantalla sin conexión
+│   └── *.png            ← íconos de la PWA
+├── vercel.json          ← routing y headers para Vercel
 └── database.rules.json  ← reglas Firebase
 ```
 
@@ -39,9 +45,9 @@ const firebaseConfig = {
 
 ---
 
-## PASO 2 — Pegar la config en index.html
+## PASO 2 — Config de Firebase (js/config.js)
 
-Abrir `public/index.html` y buscar la sección:
+`public/js/config.js` tiene la config de producción (`PROD`) y la de pruebas (`TEST`); se elige sola según el dominio (`PROD_HOSTS`). Si usás dominio propio, agregalo a `PROD_HOSTS`. La sección a completar es:
 ```js
 // ─── FIREBASE CONFIG ───────────────────────────────
 // Reemplazá estos valores con los de tu proyecto Firebase
@@ -111,22 +117,30 @@ La app abre por defecto en modo Administrador.
 
 ---
 
-## PASO 7 — Reglas de seguridad Firebase (opcional, para producción)
+## PASO 7 — Seguridad de Firebase (importante, hacerlo en este orden)
 
-Para mayor seguridad, ir a Firebase → Realtime Database → Reglas y pegar:
-```json
-{
-  "rules": {
-    ".read": true,
-    "orders": { ".write": true },
-    "dishes":  { ".write": "auth != null" },
-    "tables":  { ".write": "auth != null" },
-    "ratings": { ".write": true }
-  }
-}
-```
-> Esto permite que solo usuarios autenticados modifiquen el menú y las mesas.
-> Los pedidos y calificaciones los puede escribir cualquiera (los comensales).
+La app ahora entra a Firebase con **sesión anónima** (comensales, cocina y mozas) y con **email + contraseña** (admin / encargado). Las mozas validan su PIN contra las reglas, y los PIN ya no se guardan en `/waiters` sino en `/waiterPins` (solo legible por el admin).
+
+1. **Habilitar login anónimo:** Firebase → Authentication → Sign-in method → **Anónimo → Habilitar**.
+2. **Subir la app nueva** (Vercel). Con las reglas viejas (abiertas) sigue funcionando todo.
+3. **Entrar una vez como admin.** Al entrar se migran automáticamente los PIN de las mozas a `/waiterPins`. Verificar en Realtime Database que existe `/waiterPins` y que `/waiters/<id>` ya no tiene `pin`.
+4. **Pegar las reglas:** Firebase → Realtime Database → Reglas → pegar el contenido de `database.rules.json` → Publicar.
+   (El archivo `database.rules.open.json.bak` son las reglas viejas, por si hay que volver atrás.)
+5. **Probar** (con el modo incógnito): comensal (`/mesa/ID` hace un pedido y pide la cuenta), cocina (`/cocina`), moza (`/mozas` con PIN, tomar y cobrar un pedido), admin (todas las pestañas).
+
+### Quién puede qué
+| Rol | Cómo entra | Puede |
+|---|---|---|
+| Comensal / cocina | sesión anónima | leer menú y pedidos; crear pedidos y alertas; mover un pedido abierto a preparing/delivered/billed |
+| Moza | anónima + PIN verificado | lo anterior + cobrar pedidos, clientes, deudores, stock, agregar movimientos de caja |
+| Admin / encargado | email + contraseña | todo (el recorte del encargado es solo de pantalla) |
+
+### Cosas a tener en cuenta
+- **PIN de MOZADMIN (2409):** ya no se crea solo. Si existe en tu base, es el PIN viejo: cambialo desde Admin → Mozas.
+- **Script de impresión (Node):** si escucha `reprints` / `orders` / `config` sin credenciales, va a recibir permission_denied. Debe autenticarse con un usuario email+contraseña de Firebase Auth (cuenta dedicada) o usar el Admin SDK.
+- **/cocina** es de acceso libre (no tiene login): cualquiera con el link puede marcar pedidos como preparing/delivered.
+- Los totales de los pedidos los calcula el navegador; para evitar manipulación de precios hace falta validar en servidor (Cloud Functions).
+- Un PIN de 4 dígitos se puede probar por fuerza bruta; conviene usar PIN poco obvios.
 
 ---
 

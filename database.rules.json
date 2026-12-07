@@ -1,6 +1,156 @@
 {
   "rules": {
-    ".read": true,
-    ".write": true
+    ".read": false,
+    ".write": false,
+    "dishes": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "$id": {
+        "types": {
+          ".write": "auth != null"
+        },
+        "stock": {
+          ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+        }
+      }
+    },
+    "cafeteriaItems": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "$id": {
+        "types": {
+          ".write": "auth != null"
+        },
+        "stock": {
+          ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+        }
+      }
+    },
+    "kioskItems": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "$id": {
+        "stock": {
+          ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+        }
+      }
+    },
+    "categories": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "cafeteriaCategories": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "kioskCategories": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "tables": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "ratings": {
+      ".read": "auth != null",
+      "$name": {
+        ".write": "auth != null",
+        ".validate": "!newData.exists() || (newData.hasChildren(['total','count']) && newData.child('total').isNumber() && newData.child('count').isNumber())"
+      }
+    },
+    "cancellations": {
+      ".read": "auth != null",
+      ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())",
+      "$t": {
+        ".write": "((auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())) || (auth != null && !newData.exists())"
+      }
+    },
+    "waiters": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "$k": {
+        "isLeader": {
+          ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || ((auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val()) && root.child('waiters').child(root.child('staff').child(auth.uid).child('waiterKey').val()).child('isLeader').val() == true)",
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    },
+    "waiterPins": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "staff": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "$uid": {
+        ".write": "auth != null && auth.uid == $uid && (!newData.exists() || root.child('waiterPins').child(newData.child('pin').val()).val() == newData.child('waiterKey').val())",
+        ".validate": "!newData.exists() || (newData.hasChildren(['pin','waiterKey']) && newData.child('pin').isString() && newData.child('waiterKey').isString())"
+      }
+    },
+    "orders": {
+      ".read": "auth != null",
+      ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())",
+      "$id": {
+        ".write": "auth != null && ((!data.exists() && newData.child('status').val() == 'pending') || (data.exists() && newData.exists() && data.child('status').val() != 'cobrado' && data.child('status').val() != 'deudor' && (newData.child('status').val() == 'preparing' || newData.child('status').val() == 'delivered' || newData.child('status').val() == 'billed')))"
+      }
+    },
+    "alerts": {
+      ".read": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())",
+      ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())",
+      "$id": {
+        ".write": "((auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())) || (auth != null && !data.exists() && newData.child('status').val() == 'pending')"
+      }
+    },
+    "clientes": {
+      ".read": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())",
+      ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+    },
+    "deudores": {
+      ".read": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())",
+      ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+    },
+    "ingredients": {
+      ".read": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "$id": {
+        "stock": {
+          ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+        }
+      }
+    },
+    "reprints": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+    },
+    "caja": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "$id": {
+        ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (((auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())) && !data.exists())"
+      }
+    },
+    "cajaHistorial": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "estadisticasMensuales": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "proveedores": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "compras": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "archivo": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    },
+    "config": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'"
+    }
   }
 }
