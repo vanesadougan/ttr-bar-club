@@ -42,6 +42,20 @@ Marcar cada punto. Abrir la consola del navegador (F12) y fijarse que no haya er
 - [ ] Mandar un pedido a deudores y verlo en la pestaña Deudores del admin.
 - [ ] "Gestionar roles" con el PIN de la líder: cambia el rol de una moza.
 
+### 4b. Dividir cuenta (moza, `/mozas`)
+Con la caja abierta y una mesa con pedidos ya entregados, tocar **✂️ Dividir cuenta**.
+- [ ] **Por ítem:** crear a "Pepito", sumarle ¼ de una pizza y ½ de una bebida (botones +¼ +½ +⅓ +1). El total de Pepito aparece abajo.
+- [ ] Elegir medio de pago (Efectivo) y tildar **Descuento 10%**: el monto se redondea a $10. Cobrar.
+- [ ] En **Caja** (admin) aparece un movimiento "Mesa · Pepito (Efectivo) -10% · pago dividido" con ese monto.
+- [ ] La mesa sigue abierta y muestra lo que falta. "Sin asignar" baja.
+- [ ] **+ Persona con el resto** → pagar con Débito sin descuento. La mesa se cierra y la suma de lo cobrado + descuento/redondeo = total de la cuenta.
+- [ ] **Partes iguales entre N:** en otra mesa, dividir entre 3. Los 3 cobros suman la cuenta (el último paga lo que falta).
+- [ ] Botón **🖨️ Imprimir ticket de Pepito**: sale su ticket con sus fracciones ("¼ Pizza…") y la línea de descuento o redondeo.
+- [ ] Cerrar el modal a mitad y volver a abrirlo: muestra lo ya cobrado y lo que queda.
+- [ ] Con la caja cerrada, o con pedidos "pendientes/en preparación", avisa y no deja dividir.
+- [ ] El stock se descontó una sola vez (Stock → ingrediente/plato).
+- [ ] En el admin: Historial y Estadísticas muestran la mesa con medio de pago "Mixto" cuando se pagó con más de un medio.
+
 ### 5. Caja y stock (admin)
 - [ ] Abrir caja, cobrar algo, registrar un gasto, cerrar caja. Aparece en el historial.
 - [ ] Stock: un plato con receta descuenta ingredientes al cobrar.

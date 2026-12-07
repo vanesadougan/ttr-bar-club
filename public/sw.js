@@ -9,7 +9,12 @@ const CACHE = 'ttr-' + CACHE_VERSION;
 const PRECACHE = ['/offline.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  // Tolerante: si un archivo falla (ej. vista previa de Vercel protegida) igual se instala
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(c => Promise.all(PRECACHE.map(u => c.add(u).catch(() => {}))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', e => {

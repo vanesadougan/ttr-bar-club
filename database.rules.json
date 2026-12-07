@@ -124,8 +124,11 @@
     "caja": {
       ".read": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
       ".write": "auth != null && auth.token.firebase.sign_in_provider == 'password'",
+      "_cajaEstado": {
+        ".read": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())"
+      },
       "$id": {
-        ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (((auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())) && !data.exists())"
+        ".write": "(auth != null && auth.token.firebase.sign_in_provider == 'password') || (((auth != null && auth.token.firebase.sign_in_provider == 'password') || (auth != null && root.child('staff').child(auth.uid).exists() && root.child('waiterPins').child(root.child('staff').child(auth.uid).child('pin').val()).val() == root.child('staff').child(auth.uid).child('waiterKey').val())) && !data.exists() && $id != '_cajaEstado')"
       }
     },
     "cajaHistorial": {

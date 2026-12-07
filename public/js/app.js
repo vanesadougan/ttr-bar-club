@@ -119,7 +119,7 @@ function _markLoaded(){
 // ── Listeners por nivel de acceso ──
 // public: cualquier sesión (anónima incluida) · staff: admin o moza con PIN verificado · admin: solo Firebase Auth con email
 // Los listeners se registran acá y se conectan recién cuando hay sesión (las reglas exigen auth).
-const _GROUP_OF={alerts:'staff',clientes:'staff',deudores:'staff',ingredients:'staff',
+const _GROUP_OF={_cajaEstado:'staff',alerts:'staff',clientes:'staff',deudores:'staff',ingredients:'staff',
   caja:'admin',proveedores:'admin',compras:'admin',estadisticasMensuales:'admin',cajaHistorial:'admin',config:'admin',waiterPins:'admin'};
 const _lis={public:[],staff:[],admin:[]};
 const _unsub={public:[],staff:[],admin:[]};
@@ -176,6 +176,8 @@ onValue(ref(db,'waiters'), snap=>{
   migrateWaiterPins();
 });
 onValue(ref(db,'waiterPins'), snap=>{ DB.waiterPins = snap.val()||{}; migrateWaiterPins(); if(!firstLoad) render(); });
+// Solo el ESTADO de la caja (abierta/cerrada): lo necesitan las mozas para cobrar. El admin recibe la caja completa por 'caja'.
+onValue(ref(db,'caja/_cajaEstado'), snap=>{ if(!DB.caja)DB.caja={}; DB.caja._cajaEstado=snap.val(); if(!firstLoad) render(); });
 onValue(ref(db,'caja'), snap=>{ DB.caja = snap.val()||{}; if(!firstLoad) render(); });
 onValue(ref(db,'deudores'), snap=>{ DB.deudores = snap.val()||{}; DB.deudoresDB = DB.deudores; if(!firstLoad) render(); });
 onValue(ref(db,'kioskItems'), snap=>{ DB.kioskItems = snap.val()||{}; _markLoaded(); if(!firstLoad) render(); });
@@ -2078,10 +2080,12 @@ function renderWaiterMesasScreen(mc){
           h+=`<div style="margin-top:6px;display:flex;gap:6px">`;
           h+=`<button onclick="waiterMarkCobradoGroup(window._pgKeys[${_wIdx}])" style="flex:1;padding:6px 10px;border-radius:8px;border:0.5px solid #065f46;background:#d1fae5;color:#065f46;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">Cobrar ✓${pm?' · '+(pmLabels[pm]||pm):''}</button>`;
           h+=`<button onclick="waiterPrintCuentaGroup(window._pgKeys[${_wIdx}],'${tableId}')" style="padding:6px 10px;border-radius:8px;border:0.5px solid var(--border);background:var(--card);color:var(--muted);font-size:13px;cursor:pointer;font-family:inherit">🖨️</button>`;
+          h+=`<button onclick="waiterSplitBill(window._pgKeys[${_wIdx}],'${tableId}')" style="padding:6px 10px;border-radius:8px;border:0.5px solid #059669;background:#d1fae5;color:#065f46;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">✂️ Dividir</button>`;
           h+=`</div>`;
         } else if(canCobrar){
           h+=`<div style="margin-top:6px">`;
           h+=`<button onclick="waiterOpenPayPickerGroup('${tableId}','${pKey.replace(/'/g,"\\'")}')\" style="width:100%;padding:7px;border-radius:8px;border:0.5px solid #5b21b6;background:#ede9fe;color:#5b21b6;font-size:12px;font-weight:500;cursor:pointer;font-family:inherit">💜 Pedir cuenta</button>`;
+          h+=`<button onclick="waiterSplitBill(window._pgKeys[${_wIdx}],'${tableId}')" style="width:100%;margin-top:6px;padding:9px;border-radius:8px;border:0.5px solid #059669;background:#d1fae5;color:#065f46;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">✂️ Dividir cuenta</button>`;
           h+=`</div>`;
         } else if(hasPendingOrPrep){
           h+=`<div style="margin-top:6px;padding:5px 8px;border-radius:8px;background:#fef3c7;border:0.5px solid #fcd34d;font-size:11px;color:#92400e;text-align:center">⏳ Pendiente</div>`;
@@ -2539,7 +2543,8 @@ window.waiterMarkCobradoGroup=async(keys)=>{
     const nuevoYaPagado=yaPagado+montoCobrado;
     const cubierto=nuevoYaPagado>=totalConDesc;
     const nuevoPago={monto:montoCobrado,pm,fecha:new Date().toISOString().slice(0,10),ts:Date.now()};
-    let isFirst1=true;for(const k of keys){const o=DB.orders[k];if(!o)continue;const histData=isFirst1?[...( Array.isArray(o._historialPagos)?o._historialPagos:Object.values(o._historialPagos||{})),nuevoPago]:undefined;isFirst1=false;const upd={_pagosParciales:nuevoYaPagado,_yaPago:nuevoYaPagado,_ultimoPm:pm,...(histData!==undefined?{_historialPagos:histData}:{}),...(cubierto?{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now()}:{})};await update(ref(db,`orders/${k}`),upd);}
+    let isFirst1=true;for(const k of keys){const o=DB.orders[k];if(!o)continue;const histData=isFirst1?[...( Array.isArray(o._historialPagos)?o._historialPagos:Object.values(o._historialPagos||{})),nuevoPago]:undefined;isFirst1=false;const upd={...(histData!==undefined?{_pagosParciales:nuevoYaPagado,_yaPago:nuevoYaPagado}:{}),_ultimoPm:pm,...(histData!==undefined?{_historialPagos:histData}:{}),...(cubierto?{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now()}:{})};await update(ref(db,`orders/${k}`),upd);}
+    if(cubierto){const _pd=splitPrevDesc(keys);if(_pd)await update(ref(db,`orders/${keys[0]}`),{descuento:_pd});await descontarStockOrders(keys);}
     render();return;
   }
 
@@ -2575,10 +2580,10 @@ window.waiterMarkCobradoGroup=async(keys)=>{
   const res=totalParaPagar>0?await showPaymentChoiceModal(null,totalParaPagar,null,existingPm):null;
   if(totalParaPagar>0&&!res)return;
   const pm=res?.pm||'credito_cliente';const pmDetail=res?.pmDetail||null;
-  const descuento=(res?.descuento||0)+creditoUsado+(preDisc?.descuento||0);const pct=preDisc?.pct||res?.pct||0;
+  const descuento=(res?.descuento||0)+creditoUsado+(preDisc?.descuento||0)+splitPrevDesc(keys);const pct=preDisc?.pct||res?.pct||0;
   const totalFinal=totalParaPagar-(res?.descuento||0);
   const pmL={efectivo:'Efectivo',debito:'Débito',credito:'Crédito',transferencia:'Transferencia',mercadopago:'Mercado Pago'};
-  for(const k of keys){await update(ref(db,`orders/${k}`),{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now(),descuento,pct});}
+  for(const k of keys){await update(ref(db,`orders/${k}`),{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now(),descuento:k===keys[0]?descuento:0,pct});}
   if(creditoUsado>0)await update(ref(db,`clientes/${creditoInfo.key}`),{credito:Math.max(0,creditoDisp2-creditoUsado)});
   await descontarStockOrders(keys);
   const hoy=new Date().toISOString().slice(0,10);
@@ -2591,6 +2596,326 @@ window.waiterMarkCobradoGroup=async(keys)=>{
   }
   render();
 };
+
+// ══════════════════════════════════════════════════
+// DIVIDIR CUENTA (mozas): cada persona paga su parte, con su medio de pago y su descuento
+// ══════════════════════════════════════════════════
+// Modelo: cada pago queda en orders/<primer pedido>/_cobrosDiv (lista). Las unidades (u) son
+// fracciones de la cantidad pedida (¼ de pizza = 0.25). _pagosParciales/_yaPago guardan lo
+// cobrado en valor de lista (sin descuento ni redondeo) para que el saldo coincida con el
+// resto de la app. El pedido pasa a 'cobrado' recién cuando todas las unidades están cobradas.
+
+// <split-pure>
+const _r10=n=>Math.round(n/10)*10;                       // redondeo a $10
+const _EPS=0.005;
+function _fracTxt(u){
+  const w=Math.floor(u+1e-9), f=u-w;
+  const m=[[0,''],[0.25,'¼'],[1/3,'⅓'],[0.5,'½'],[2/3,'⅔'],[0.75,'¾'],[1,'']];
+  const hit=m.find(([v])=>Math.abs(f-v)<0.004);
+  if(hit){ const ww=hit[0]===1?w+1:w; const fr=hit[1]; if(!ww&&fr)return fr; if(!ww)return '0'; return ww+fr; }
+  return String(Math.round(u*100)/100);
+}
+function _splitRemaining(items,prior,personas,k){
+  const it=items.find(x=>x.k===k); if(!it)return 0;
+  const used=(prior[k]||0)+personas.reduce((s,p)=>s+(p.asig[k]||0),0);
+  const r=it.qty-used; return r<_EPS?0:r;
+}
+function _splitGross(items,p){ return items.reduce((s,it)=>s+Math.round((p.asig[it.k]||0)*it.unit),0); }
+// Monto a cobrar: descuento % (si corresponde) y luego redondeo a $10. Lo que sobre o falte lo absorbe el bar.
+function _splitNeto(gross,disc,pct){
+  const conDesc=disc?gross-Math.round(gross*(pct||0)/100):gross;
+  const neto=Math.max(0,_r10(conDesc));
+  return {neto,desc:gross-neto};
+}
+// ¿Quedan cubiertas todas las unidades si se cobra a la persona p (más lo ya cobrado)?
+function _splitCoversAll(items,prior,personas,p){
+  return items.every(it=>{
+    const paid=(prior[it.k]||0)+personas.filter(x=>x.paid).reduce((s,x)=>s+(x.asig[it.k]||0),0)+(p.paid?0:(p.asig[it.k]||0));
+    return it.qty-paid<_EPS;
+  });
+}
+// </split-pure>
+
+function _esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+const _SPLIT_PMS=[{v:'efectivo',l:'💵 Efectivo'},{v:'debito',l:'💳 Débito'},{v:'credito',l:'💳 Crédito'},{v:'transferencia',l:'📱 Transfer.'},{v:'mercadopago',l:'📱 Mercado Pago'}];
+const _SPLIT_PM_LABEL={efectivo:'Efectivo',debito:'Débito',credito:'Crédito',transferencia:'Transferencia',mercadopago:'Mercado Pago'};
+
+window.waiterSplitBill=(keys,tableId)=>{ openSplitBill(keys,tableId); };
+// Descuento + redondeo ya registrado por pagos divididos (para no perderlo al cobrar el resto por otra vía)
+function splitPrevDesc(keys){
+  const h=(keys||[]).map(k=>DB.orders[k]).find(o=>o&&o._cobrosDiv); if(!h)return 0;
+  const arr=Array.isArray(h._cobrosDiv)?h._cobrosDiv:Object.values(h._cobrosDiv||{});
+  return arr.reduce((t,c)=>t+(Number(c.desc)||0),0);
+}
+
+async function openSplitBill(keys,tableId){
+  if(!getCajaAbierta()){alert('La caja está cerrada. Abrí la caja antes de cobrar.');return;}
+  const orders=(keys||[]).map(k=>({k,o:DB.orders[k]})).filter(x=>x.o&&x.o.status!=='cobrado'&&x.o.status!=='deudor');
+  if(!orders.length)return;
+  if(orders.some(x=>x.o.status==='pending'||x.o.status==='preparing')){
+    alert('Hay pedidos que todavía no se entregaron. Dividí la cuenta cuando estén entregados.');return;
+  }
+  const tLabel=tableLabel(tableId);
+  const groupName=orders.map(x=>x.o.personName).find(Boolean)||'';
+
+  // Ítems agregados (por nombre + tipo) con precio unitario promedio
+  const map={};
+  orders.forEach(({o})=>(o.items||[]).forEach(i=>{
+    const k=i.name+(i.selectedType?'|'+i.selectedType:'');
+    const p=Number(i.finalPrice||i.price)||0;
+    if(!map[k])map[k]={k,name:i.name,type:i.selectedType||null,qty:0,total:0};
+    map[k].qty+=Number(i.qty)||0; map[k].total+=p*(Number(i.qty)||0);
+  }));
+  const items=Object.values(map).filter(x=>x.qty>0).map(x=>({...x,unit:x.total/x.qty}));
+  const G=items.reduce((s,x)=>s+Math.round(x.total),0);
+  if(!items.length||G<=0)return;
+
+  // Cobros anteriores de esta cuenta (si ya se había empezado a dividir)
+  const holder=orders.find(x=>x.o._cobrosDiv);
+  const prevCobros=holder?(Array.isArray(holder.o._cobrosDiv)?holder.o._cobrosDiv:Object.values(holder.o._cobrosDiv||{})):[];
+  const prior={}; let priorGross=0;
+  prevCobros.forEach(c=>{priorGross+=Number(c.bruto)||0;(c.items||[]).forEach(i=>{prior[i.k]=(prior[i.k]||0)+(Number(i.u)||0);});});
+  const hadGroupDisc=orders.some(x=>(x.o._grupoDescuento||0)>0);
+  // Si ya hay un pago parcial hecho con "Pago parcial" (no dividido), no mezclar los dos métodos
+  const yaPagoRegistrado=Math.max(0,...orders.map(x=>Number(x.o._pagosParciales)||0));
+  if(yaPagoRegistrado>priorGross+1){
+    alert(`Esta cuenta ya tiene un pago parcial de $${yaPagoRegistrado.toLocaleString('es-AR')} registrado con "Pago parcial". Cobrá el saldo con el botón "Cobrar ✓" para no cobrar dos veces.`);
+    return;
+  }
+  // Historial de pagos del grupo: se acumula durante la sesión para no pisar los pagos anteriores
+  const firstKey=holder?holder.k:orders[0].k;
+  const _h0=(holder?holder.o:orders[0].o)._historialPagos;
+  const histAcc=Array.isArray(_h0)?[..._h0]:Object.values(_h0||{});
+
+  const S={personas:[],active:0,nextId:1,ticketSent:{}};
+  const newPersona=()=>({id:S.nextId,nombre:'Persona '+(S.nextId++),asig:{},pm:null,disc:false,pct:C._splitPct||10,paid:false,grossPaid:0,netoPaid:0,busy:false});
+  S.personas.push(newPersona());
+
+  const ov=document.createElement('div');
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:flex-end;justify-content:center;padding:0';
+  const box=document.createElement('div');
+  box.style.cssText='background:var(--card);border-radius:16px 16px 0 0;width:100%;max-width:520px;max-height:94vh;overflow-y:auto;box-shadow:0 -10px 40px rgba(0,0,0,.3);position:relative';
+  ov.appendChild(box); document.body.appendChild(ov);
+  const close=()=>{ if(ov.parentNode)ov.remove(); render(); };
+
+  const rem=k=>_splitRemaining(items,prior,S.personas,k);
+  const remMoney=()=>items.reduce((s,it)=>s+Math.round(rem(it.k)*it.unit),0);
+  const act=()=>S.personas[S.active];
+  const money=n=>'$'+Math.round(n).toLocaleString('es-AR');
+
+  const addUnits=(p,it,u)=>{
+    const r=rem(it.k); if(r<=0)return;
+    let add=Math.min(u,r); if(r-add<0.02)add=r;
+    p.asig[it.k]=(p.asig[it.k]||0)+add;
+  };
+  const grossFor=p=>{
+    // La persona que cierra la cuenta paga exactamente lo que falta (evita diferencias por redondeo)
+    if(_splitCoversAll(items,prior,S.personas,p)){
+      const paidSession=S.personas.filter(x=>x.paid).reduce((s,x)=>s+x.grossPaid,0);
+      return Math.max(0,G-priorGross-paidSession);
+    }
+    return _splitGross(items,p);
+  };
+
+  const view=()=>{
+    const scroll=box.scrollTop;
+    const p=act();
+    const sinAsignar=remMoney();
+    let h=`<div style="position:sticky;top:0;background:var(--card);z-index:2;padding:14px 16px 10px;border-bottom:0.5px solid var(--border)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+        <div><div style="font-size:16px;font-weight:700">✂️ Dividir cuenta</div>
+        <div style="font-size:12px;color:var(--muted)">${_esc(tLabel)}${groupName?' · '+_esc(groupName):''}</div></div>
+        <button id="sp-close" style="border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--muted);padding:0 4px">✕</button>
+      </div>
+      <div style="display:flex;gap:14px;margin-top:8px;font-size:12px;flex-wrap:wrap">
+        <span>Cuenta: <strong>${money(G)}</strong></span>
+        ${priorGross>0?`<span style="color:#059669">Ya cobrado: <strong>${money(priorGross)}</strong></span>`:''}
+        <span style="color:${sinAsignar>0?'#d97706':'#059669'}">Sin asignar: <strong>${money(sinAsignar)}</strong></span>
+      </div>
+      ${hadGroupDisc?`<div style="margin-top:6px;font-size:11px;color:#92400e;background:#fef3c7;border-radius:6px;padding:4px 8px">El descuento general del grupo no se aplica al dividir: se elige por persona.</div>`:''}
+    </div><div style="padding:12px 16px 16px">`;
+
+    // Cobros previos
+    if(prevCobros.length){
+      h+=`<div style="margin-bottom:10px;font-size:12px;color:var(--muted)">Ya pagaron: ${prevCobros.map(c=>`<span style="display:inline-block;background:#d1fae5;color:#065f46;border-radius:6px;padding:1px 7px;margin:2px 2px 0 0">${_esc(c.nombre)} ${money(c.neto)}</span>`).join('')}</div>`;
+    }
+
+    // Atajos
+    h+=`<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:8px 10px;background:var(--bg);border-radius:10px">
+      <span style="font-size:12px;font-weight:600">Partes iguales entre</span>
+      <input id="sp-n" type="number" min="2" max="20" value="${Math.max(2,S.personas.filter(x=>!x.paid).length)}" style="width:52px;padding:5px;border:0.5px solid var(--border);border-radius:6px;font-size:14px;text-align:center;font-family:inherit">
+      <button id="sp-equal" style="padding:6px 10px;border-radius:8px;border:none;background:var(--brand);color:#fff;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">Aplicar</button>
+    </div>`;
+
+    // Personas
+    h+=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">`;
+    S.personas.forEach((x,i)=>{
+      const sel=i===S.active;
+      h+=`<button data-pi="${i}" style="padding:7px 11px;border-radius:20px;border:1.5px solid ${sel?'var(--accent)':'var(--border)'};background:${x.paid?'#d1fae5':sel?'#fff5f7':'var(--card)'};color:${x.paid?'#065f46':sel?'var(--accent)':'var(--text)'};font-size:13px;font-weight:${sel?700:500};cursor:pointer;font-family:inherit">${x.paid?'✓ ':''}${_esc(x.nombre)} <span style="font-size:11px;opacity:.8">${money(x.paid?x.netoPaid:grossFor(x))}</span></button>`;
+    });
+    h+=`<button id="sp-add" style="padding:7px 11px;border-radius:20px;border:1.5px dashed var(--border);background:transparent;font-size:13px;cursor:pointer;font-family:inherit;color:var(--muted)">+ Persona</button>`;
+    h+=`<button id="sp-rest" ${sinAsignar>0?'':'disabled'} style="padding:7px 11px;border-radius:20px;border:1.5px dashed #d97706;background:transparent;font-size:13px;cursor:pointer;font-family:inherit;color:#92400e;${sinAsignar>0?'':'opacity:.4'}">+ Persona con el resto</button>`;
+    h+=`</div>`;
+
+    // Ítems
+    h+=`<div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Ítems${p&&!p.paid?` — tocá para sumar a <span style="color:var(--accent)">${_esc(p.nombre)}</span>`:''}</div>`;
+    items.forEach((it,ii)=>{
+      const r=rem(it.k); const quien=S.personas.filter(x=>(x.asig[it.k]||0)>0);
+      const done=r<=0;
+      h+=`<div style="padding:8px 10px;border:0.5px solid var(--border);border-radius:10px;margin-bottom:6px;background:${done?'#f9fafb':'var(--card)'}">
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:13px">
+          <span style="font-weight:600">${_fracTxt(it.qty)}× ${_esc(it.name)}${it.type?` <span style="font-size:11px;background:#dbeafe;color:#1e40af;padding:1px 5px;border-radius:4px">${_esc(it.type)}</span>`:''}</span>
+          <span style="color:var(--muted);white-space:nowrap">${money(it.unit)} c/u</span>
+        </div>
+        <div style="font-size:11px;color:${done?'#059669':'#d97706'};margin:2px 0 6px">${done?'✓ todo asignado':'quedan '+_fracTxt(r)}</div>`;
+      if(p&&!p.paid&&!done){
+        h+=`<div style="display:flex;gap:5px;flex-wrap:wrap">`;
+        [['1',1],['½',0.5],['⅓',1/3],['¼',0.25]].forEach(([l,u])=>{
+          h+=`<button data-add="${ii}|${u}" style="padding:6px 12px;border-radius:8px;border:0.5px solid var(--border);background:var(--bg);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">+${l}</button>`;
+        });
+        h+=`<button data-add="${ii}|rest" style="padding:6px 12px;border-radius:8px;border:0.5px solid #d97706;background:#fef3c7;color:#92400e;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">+ resto</button></div>`;
+      }
+      if(quien.length){
+        h+=`<div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${quien.map(x=>`<span style="font-size:11px;background:${x.paid?'#d1fae5':'#ede9fe'};color:${x.paid?'#065f46':'#5b21b6'};border-radius:6px;padding:2px 7px">${_esc(x.nombre)} ${_fracTxt(x.asig[it.k])}${x.paid?'':` <a data-rm="${S.personas.indexOf(x)}|${ii}" style="cursor:pointer;font-weight:700"> ✕</a>`}</span>`).join('')}</div>`;
+      }
+      h+=`</div>`;
+    });
+
+    // Panel de cobro de la persona activa
+    if(p){
+      h+=`<div style="position:sticky;bottom:0;margin:10px -16px -16px;padding:12px 16px 16px;background:var(--card);border-top:1.5px solid var(--border)">`;
+      if(p.paid){
+        h+=`<div style="font-size:14px;font-weight:700;color:#065f46;margin-bottom:6px">✓ ${_esc(p.nombre)} pagó ${money(p.netoPaid)}</div>
+          <button id="sp-ticket" style="width:100%;padding:10px;border-radius:8px;border:0.5px solid var(--border);background:var(--bg);font-size:14px;cursor:pointer;font-family:inherit">${S.ticketSent[p.id]?'✓ Ticket enviado · reenviar':'🖨️ Imprimir ticket de '+_esc(p.nombre)}</button>`;
+      } else {
+        const gross=grossFor(p);
+        const {neto,desc}=_splitNeto(gross,p.disc,p.pct);
+        const hasAsig=gross>0;
+        const closing=_splitCoversAll(items,prior,S.personas,p)&&hasAsig;
+        h+=`<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+          <input id="sp-name" value="${_esc(p.nombre)}" maxlength="30" style="flex:1;min-width:0;padding:7px 9px;border:0.5px solid var(--border);border-radius:8px;font-size:14px;font-family:inherit">
+          ${S.personas.filter(x=>!x.paid).length>1?`<button id="sp-del" title="Quitar persona" style="padding:7px 10px;border-radius:8px;border:0.5px solid #fca5a5;background:#fef2f2;color:#b91c1c;cursor:pointer;font-family:inherit">🗑</button>`:''}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${_SPLIT_PMS.map(m=>`<button data-pm="${m.v}" style="padding:7px 9px;border-radius:8px;border:1.5px solid ${p.pm===m.v?'var(--accent)':'var(--border)'};background:${p.pm===m.v?'#fff5f7':'var(--card)'};color:${p.pm===m.v?'var(--accent)':'var(--text)'};font-size:12px;font-weight:${p.pm===m.v?700:500};cursor:pointer;font-family:inherit">${m.l}</button>`).join('')}</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:7px 10px;background:var(--bg);border-radius:8px">
+          <label style="display:flex;align-items:center;gap:7px;flex:1;cursor:pointer;font-size:13px;font-weight:600"><input type="checkbox" id="sp-disc" ${p.disc?'checked':''} style="width:18px;height:18px;accent-color:var(--brand)"> Descuento</label>
+          <input id="sp-pct" type="number" min="1" max="100" value="${p.pct}" ${p.disc?'':'disabled'} style="width:56px;padding:4px 6px;border:0.5px solid var(--border);border-radius:6px;font-size:14px;font-weight:700;text-align:center;font-family:inherit"><span style="font-size:13px;font-weight:700">%</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">
+          <span style="font-size:12px;color:var(--muted)">${hasAsig?`Consumo ${money(gross)}${p.disc?` · desc. ${p.pct}%`:''}${closing?' · cierra la cuenta':''}`:'Asigná ítems a esta persona'}</span>
+          <span style="font-size:22px;font-weight:800;color:var(--brand)">${money(neto)}</span>
+        </div>
+        ${hasAsig&&desc!==0&&!p.disc?`<div style="font-size:10px;color:var(--muted);margin:-4px 0 6px;text-align:right">redondeo a $10 (${desc>0?'-':'+'}${money(Math.abs(desc))})</div>`:''}
+        <button id="sp-pay" ${(hasAsig&&p.pm&&neto>0&&!p.busy)?'':'disabled'} style="width:100%;padding:12px;border-radius:10px;border:none;background:${(hasAsig&&p.pm&&neto>0)?'#059669':'#d1d5db'};color:#fff;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit">${p.busy?'Cobrando…':!hasAsig?'Sin ítems':!p.pm?'Elegí medio de pago':'Cobrar '+money(neto)+' ✓'}</button>`;
+      }
+      h+=`</div>`;
+    }
+    h+=`</div>`;
+    box.innerHTML=h; box.scrollTop=scroll;
+
+    // ── eventos ──
+    box.querySelector('#sp-close').onclick=close;
+    box.querySelectorAll('[data-pi]').forEach(b=>b.onclick=()=>{S.active=Number(b.dataset.pi);view();});
+    box.querySelector('#sp-add').onclick=()=>{S.personas.push(newPersona());S.active=S.personas.length-1;view();};
+    box.querySelector('#sp-rest')?.addEventListener('click',()=>{
+      const np=newPersona(); items.forEach(it=>{const r=rem(it.k);if(r>0)np.asig[it.k]=r;});
+      S.personas.push(np);S.active=S.personas.length-1;view();
+    });
+    box.querySelector('#sp-equal').onclick=()=>{
+      const n=Math.min(20,Math.max(2,Number(box.querySelector('#sp-n').value)||2));
+      S.personas=S.personas.filter(x=>x.paid); // las personas ya cobradas se conservan
+      // unidades disponibles = todo lo no cobrado
+      const avail={}; items.forEach(it=>{
+        const u=it.qty-(prior[it.k]||0)-S.personas.reduce((s,x)=>s+(x.asig[it.k]||0),0); avail[it.k]=u<_EPS?0:u;
+      });
+      for(let i=0;i<n;i++){const np=newPersona();items.forEach(it=>{if(avail[it.k]>0)np.asig[it.k]=avail[it.k]/n;});S.personas.push(np);}
+      S.active=S.personas.findIndex(x=>!x.paid); view();
+    };
+    box.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{
+      const [ii,u]=b.dataset.add.split('|'); const it=items[Number(ii)]; const pp=act(); if(!pp||pp.paid)return;
+      addUnits(pp,it,u==='rest'?Infinity:Number(u)); view();
+    });
+    box.querySelectorAll('[data-rm]').forEach(a=>a.onclick=e=>{
+      e.stopPropagation(); const [pi,ii]=a.dataset.rm.split('|').map(Number);
+      delete S.personas[pi].asig[items[ii].k]; view();
+    });
+    box.querySelector('#sp-name')?.addEventListener('input',e=>{ p.nombre=e.target.value.slice(0,30); });
+    box.querySelector('#sp-name')?.addEventListener('change',()=>view());
+    box.querySelector('#sp-del')?.addEventListener('click',()=>{
+      S.personas.splice(S.active,1); S.active=Math.max(0,Math.min(S.active,S.personas.length-1)); view();
+    });
+    box.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>{p.pm=b.dataset.pm;view();});
+    box.querySelector('#sp-disc')?.addEventListener('change',e=>{p.disc=e.target.checked;view();});
+    box.querySelector('#sp-pct')?.addEventListener('change',e=>{p.pct=Math.min(100,Math.max(1,Number(e.target.value)||10));C._splitPct=p.pct;view();});
+    box.querySelector('#sp-ticket')?.addEventListener('click',()=>printTicket(p));
+    box.querySelector('#sp-pay')?.addEventListener('click',()=>cobrar(p));
+  };
+
+  const printTicket=async p=>{
+    const lineItems=items.filter(it=>(p.asig[it.k]||0)>0).map(it=>{
+      const u=p.asig[it.k]; const b=Math.round(u*it.unit);
+      return {name:`${_fracTxt(u)} ${it.name}`,selectedType:it.type,qty:1,finalPrice:b,price:b};
+    });
+    const synthetic={tableId,personName:p.nombre,takenBy:null,createdAt:Date.now(),items:lineItems,descuento:p.grossPaid-p.netoPaid,pct:p.pctPaid||0,totalFinal:p.netoPaid};
+    try{
+      await push(ref(db,'reprints'),{orderKey:'__summary__',order:synthetic,tableLabel:`${tLabel} · ${p.nombre}`,total:p.netoPaid,ts:Date.now()});
+      S.ticketSent[p.id]=true; view();
+    }catch(e){alert('No se pudo enviar a imprimir: '+e.message);}
+  };
+
+  const cobrar=async p=>{
+    if(p.busy||p.paid)return;
+    if(!getCajaAbierta()){alert('La caja está cerrada.');return;}
+    const gross=grossFor(p); const {neto,desc}=_splitNeto(gross,p.disc,p.pct);
+    if(gross<=0||!p.pm||neto<=0)return;
+    const covered=_splitCoversAll(items,prior,S.personas,p);
+    p.busy=true; view();
+    const hoy=new Date().toISOString().slice(0,10); const ts=Date.now();
+    const pctUsed=p.disc?p.pct:0;
+    const entry={nombre:p.nombre||'Persona',pm:p.pm,bruto:gross,neto,desc,pct:pctUsed,ts,
+      items:items.filter(it=>(p.asig[it.k]||0)>0).map(it=>({k:it.k,name:it.name,u:p.asig[it.k],b:Math.round(p.asig[it.k]*it.unit)}))};
+    try{
+      const cobros=[...prevCobros,...S.personas.filter(x=>x.paid).map(x=>x.entry),entry];
+      const paidGross=cobros.reduce((s,c)=>s+(Number(c.bruto)||0),0);
+      const hist=[...histAcc,{monto:neto,pm:p.pm,fecha:hoy,ts,persona:entry.nombre,bruto:gross}];
+      for(const {k} of orders){
+        // _pagosParciales va SOLO en el primer pedido: otras pantallas lo suman entre pedidos del grupo
+        const upd=k===firstKey?{_pagosParciales:paidGross,_yaPago:paidGross,_ultimoPm:p.pm,_cobrosDiv:cobros,_historialPagos:hist}:{};
+        if(covered){
+          const pms=[...new Set(cobros.map(c=>c.pm))];
+          const pcts=[...new Set(cobros.map(c=>c.pct||0))];
+          const totalDesc=cobros.reduce((s,c)=>s+(Number(c.desc)||0),0);
+          Object.assign(upd,{status:'cobrado',paymentMethod:pms.length===1?pms[0]:'mixto',cobradoAt:Date.now(),_cobroDividido:true,
+            descuento:k===firstKey?totalDesc:0,pct:k===firstKey&&pcts.length===1?pcts[0]:0});
+        }
+        if(Object.keys(upd).length) await update(ref(db,`orders/${k}`),upd);
+      }
+      // Caja: un movimiento por persona, con su medio de pago y su descuento
+      try{
+        await push(ref(db,'caja'),{tipo:'venta',
+          concepto:`${tLabel}${groupName?' · '+groupName:''} — ${entry.nombre} (${_SPLIT_PM_LABEL[p.pm]||p.pm})${pctUsed>0?` -${pctUsed}%`:''}${covered?'':' · pago dividido'}`,
+          monto:neto,fecha:hoy,ts,desc:'',paymentMethod:p.pm,parcial:!covered,descuento:desc,pct:pctUsed});
+      }catch(e){
+        alert(`El pago de ${entry.nombre} se registró en el pedido pero NO en la caja. Anotá $${neto} (${_SPLIT_PM_LABEL[p.pm]||p.pm}) en Caja a mano.\n${e.message}`);
+      }
+      histAcc.push(hist[hist.length-1]);
+      p.paid=true;p.grossPaid=gross;p.netoPaid=neto;p.pctPaid=pctUsed;p.entry=entry;p.busy=false;
+      if(covered){
+        try{ await descontarStockOrders(orders.map(x=>x.k)); }catch(e){console.warn('Stock no descontado',e);}
+        view();
+        showNotif('bill','Cuenta cobrada',`${tLabel} · ${cobros.length} pago${cobros.length!==1?'s':''}`);
+      } else {
+        S.active=Math.max(0,S.personas.findIndex(x=>!x.paid)); if(S.active<0){S.personas.push(newPersona());S.active=S.personas.length-1;}
+        view();
+      }
+    }catch(e){
+      p.busy=false; view();
+      alert('No se pudo registrar el cobro: '+e.message+'\nRevisá el estado de la mesa antes de reintentar.');
+    }
+  };
+
+  view();
+}
 
 window.waiterPrintCuentaGroup=async(keys,tableId)=>{
   const orders=keys.map(k=>DB.orders[k]).filter(Boolean);
@@ -4621,13 +4946,13 @@ function renderOrdersTab(){
         const _pgIdx=window._pgKeys.push(allKeys)-1;
         h+=`<div style="padding:8px 14px;background:#faf5ff;border-top:0.5px solid #e9d5ff">`;
         h+=`<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><span style="font-size:12px;color:#7c3aed;font-weight:500">⚡ Pide cuenta${pm?' · '+(pmLabels[pm]||pm):''}</span>${totalDisplay}</div>`;
-        h+=`<div style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="adminPrintGroup(window._pgKeys[${_pgIdx}])" style="padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid var(--border);color:var(--muted);background:var(--bg);cursor:pointer;font-family:inherit">🖨️</button><button onclick="adminGroupCobrado(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #5b21b6;color:#5b21b6;background:#ede9fe;cursor:pointer;font-family:inherit">Cobrar ✓</button><button onclick="adminGroupDeudor(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #dc2626;color:#dc2626;background:#fef2f2;cursor:pointer;font-family:inherit">💳 Deudor</button></div>`;
+        h+=`<div style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="adminPrintGroup(window._pgKeys[${_pgIdx}])" style="padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid var(--border);color:var(--muted);background:var(--bg);cursor:pointer;font-family:inherit">🖨️</button><button onclick="waiterSplitBill(window._pgKeys[${_pgIdx}],'${pgOrders[0].tableId}')" style="padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #059669;color:#065f46;background:#d1fae5;font-weight:600;cursor:pointer;font-family:inherit">✂️ Dividir</button><button onclick="adminGroupCobrado(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #5b21b6;color:#5b21b6;background:#ede9fe;cursor:pointer;font-family:inherit">Cobrar ✓</button><button onclick="adminGroupDeudor(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #dc2626;color:#dc2626;background:#fef2f2;cursor:pointer;font-family:inherit">💳 Deudor</button></div>`;
         h+=`</div>`;
       } else if(canCobrar){
         const _pgIdx=window._pgKeys.push(allKeys)-1;
         h+=`<div style="padding:8px 14px;border-top:0.5px solid var(--border)">`;
         h+=`<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">${totalDisplay}</div>`;
-        h+=`<div style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="adminPrintGroup(window._pgKeys[${_pgIdx}])" style="padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid var(--border);color:var(--muted);background:var(--bg);cursor:pointer;font-family:inherit">🖨️</button><button onclick="adminGroupCobrado(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #5b21b6;color:#5b21b6;background:#ede9fe;cursor:pointer;font-family:inherit">Cobrar ✓</button><button onclick="adminGroupDeudor(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #dc2626;color:#dc2626;background:#fef2f2;cursor:pointer;font-family:inherit">💳 Deudor</button></div>`;
+        h+=`<div style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="adminPrintGroup(window._pgKeys[${_pgIdx}])" style="padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid var(--border);color:var(--muted);background:var(--bg);cursor:pointer;font-family:inherit">🖨️</button><button onclick="waiterSplitBill(window._pgKeys[${_pgIdx}],'${pgOrders[0].tableId}')" style="padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #059669;color:#065f46;background:#d1fae5;font-weight:600;cursor:pointer;font-family:inherit">✂️ Dividir</button><button onclick="adminGroupCobrado(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #5b21b6;color:#5b21b6;background:#ede9fe;cursor:pointer;font-family:inherit">Cobrar ✓</button><button onclick="adminGroupDeudor(window._pgKeys[${_pgIdx}])" style="flex:1;min-width:80px;padding:6px 10px;font-size:12px;border-radius:6px;border:0.5px solid #dc2626;color:#dc2626;background:#fef2f2;cursor:pointer;font-family:inherit">💳 Deudor</button></div>`;
         h+=`</div>`;
       } else if(hasPending||hasPreparing){
         h+=`<div style="padding:8px 14px;border-top:0.5px solid var(--border);display:flex;align-items:center;justify-content:space-between">${totalDisplay}<span style="font-size:11px;color:var(--muted)">⏳ Esperando entrega</span></div>`;
@@ -8126,7 +8451,8 @@ window.adminGroupCobrado=async keys=>{
     const nuevoYaPagado=yaPagado+montoCobrado;
     const cubierto=nuevoYaPagado>=totalConDesc;
     const nuevoPago2={monto:montoCobrado,pm,fecha:new Date().toISOString().slice(0,10),ts:Date.now()};
-    let isFirst2=true;for(const k of keys){const o=DB.orders[k];if(!o)continue;const histData2=isFirst2?[...(Array.isArray(o._historialPagos)?o._historialPagos:Object.values(o._historialPagos||{})),nuevoPago2]:undefined;isFirst2=false;const upd2={_pagosParciales:nuevoYaPagado,_yaPago:nuevoYaPagado,_ultimoPm:pm,...(histData2!==undefined?{_historialPagos:histData2}:{}),...(cubierto?{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now()}:{})};await update(ref(db,`orders/${k}`),upd2);}
+    let isFirst2=true;for(const k of keys){const o=DB.orders[k];if(!o)continue;const histData2=isFirst2?[...(Array.isArray(o._historialPagos)?o._historialPagos:Object.values(o._historialPagos||{})),nuevoPago2]:undefined;isFirst2=false;const upd2={...(histData2!==undefined?{_pagosParciales:nuevoYaPagado,_yaPago:nuevoYaPagado}:{}),_ultimoPm:pm,...(histData2!==undefined?{_historialPagos:histData2}:{}),...(cubierto?{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now()}:{})};await update(ref(db,`orders/${k}`),upd2);}
+    if(cubierto){const _pd=splitPrevDesc(keys);if(_pd)await update(ref(db,`orders/${keys[0]}`),{descuento:_pd});await descontarStockOrders(keys);}
     render();return;
   }
 
@@ -8160,10 +8486,10 @@ window.adminGroupCobrado=async keys=>{
   const res=totalParaPagar>0?await showPaymentChoiceModal(null,totalParaPagar,null,existingPm):null;
   if(totalParaPagar>0&&!res)return;
   const pm=res?.pm||'credito_cliente';const pmDetail=res?.pmDetail||null;
-  const descuento=(res?.descuento||0)+creditoUsado+(preDisc?.descuento||0);const pct=preDisc?.pct||res?.pct||0;
+  const descuento=(res?.descuento||0)+creditoUsado+(preDisc?.descuento||0)+splitPrevDesc(keys);const pct=preDisc?.pct||res?.pct||0;
   const totalFinal=totalParaPagar-(res?.descuento||0);
   const pmL={efectivo:'Efectivo',debito:'Débito',credito:'Crédito',transferencia:'Transferencia',mercadopago:'Mercado Pago'};
-  for(const k of keys){await update(ref(db,`orders/${k}`),{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now(),descuento,pct});}
+  for(const k of keys){await update(ref(db,`orders/${k}`),{status:'cobrado',paymentMethod:pm,cobradoAt:Date.now(),descuento:k===keys[0]?descuento:0,pct});}
   if(creditoUsado>0)await update(ref(db,`clientes/${creditoInfo.key}`),{credito:Math.max(0,creditoDisp-creditoUsado)});
   const hoy=new Date().toISOString().slice(0,10);
   await descontarStockOrders(keys);
