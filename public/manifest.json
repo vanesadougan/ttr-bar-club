@@ -1,13 +1,23 @@
 {
+  "id": "/",
   "name": "TTR Bar Club",
   "short_name": "TTR Bar",
   "description": "Sistema de pedidos TTR Bar Club",
+  "lang": "es",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#f8f7f4",
+  "orientation": "any",
+  "background_color": "#1a1a2e",
   "theme_color": "#1a1a2e",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Mozas", "url": "/mozas", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Cocina", "url": "/cocina", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Carta", "url": "/menu", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
   ]
 }
